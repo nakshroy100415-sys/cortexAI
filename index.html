@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Naksh AI Pro</title>
+
+<style>
+body {
+  margin: 0;
+  display: flex;
+  height: 100vh;
+  font-family: Arial;
+}
+
+/* Sidebar */
+#sidebar {
+  width: 250px;
+  background: #202123;
+  color: white;
+  padding: 10px;
+  overflow-y: auto;
+}
+
+.chat-item {
+  padding: 8px;
+  margin-top: 5px;
+  background: #2a2b32;
+  border-radius: 5px;
+}
+
+.chat-item span {
+  cursor: pointer;
+}
+
+.actions {
+  float: right;
+}
+
+button {
+  cursor: pointer;
+}
+
+/* Main */
+#main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: #343541;
+  color: white;
+}
+
+#chat {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px;
+}
+
+.message {
+  max-width: 60%;
+  padding: 10px;
+  margin: 10px;
+  border-radius: 10px;
+}
+
+.user {
+  background: #10a37f;
+  align-self: flex-end;
+}
+
+.ai {
+  background: #444654;
+  align-self: flex-start;
+}
+
+/* Input */
+#inputArea {
+  display: flex;
+  padding: 10px;
+  background: #40414f;
+}
+
+input {
+  flex: 1;
+  padding: 10px;
+  border: none;
+  outline: none;
+  background: #303134;
+  color: white;
+}
+</style>
+</head>
+
+<body>
+
+<div id="sidebar">
+  <button onclick="newChat()">➕ New Chat</button>
+  <div id="chatList"></div>
+</div>
+
+<div id="main">
+  <div id="chat"></div>
+
+  <div id="inputArea">
+    <input id="input" placeholder="Send message..." onkeydown="handleKey(event)">
+    <button onclick="send()">Send</button>
+  </div>
+</div>
+
+<script>
+const API_KEY = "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";
+
+let chats = JSON.parse(localStorage.getItem("chats")) || {};
+let currentChat = null;
+
+/* ENTER send */
+function handleKey(e) {
+  if (e.key === "Enter") send();
+}
+
+/* NEW CHAT */
+function newChat() {
+  const id = "Chat " + Object.keys(chats).length;
+  chats[id] = [];
+  currentChat = id;
+  saveChats();
+  renderChatList();
+  loadChat();
+}
+
+/* SAVE */
+function saveChats() {
+  localStorage.setItem("chats", JSON.stringify(chats));
+}
+
+/* DELETE */
+function deleteChat(id) {
+  if (!confirm("Delete this chat?")) return;
+  delete chats[id];
+  currentChat = null;
+  saveChats();
+  renderChatList();
+  document.getElementById("chat").innerHTML = "";
+}
+
+/* RENAME */
+function renameChat(id) {
+  let newName = prompt("Enter new name:");
+  if (!newName) return;
+
+  chats[newName] = chats[id];
+  delete chats[id];
+
+  currentChat = newName;
+
+  saveChats();
+  renderChatList();
+}
+
+/* SIDEBAR */
+function renderChatList() {
+  let list = document.getElementById("chatList");
+  list.innerHTML = "";
+
+  for (let id in chats) {
+    let div = document.createElement("div");
+    div.className = "chat-item";
+
+    div.innerHTML = `
+      <span onclick="selectChat('${id}')">${id}</span>
+      <div class="actions">
+        ✏️ <button onclick="renameChat('${id}')">R</button>
+        🗑️ <button onclick="deleteChat('${id}')">X</button>
+      </div>
+    `;
+
+    list.appendChild(div);
+  }
+}
+
+function selectChat(id) {
+  currentChat = id;
+  loadChat();
+}
+
+/* LOAD CHAT */
+function loadChat() {
+  let chatBox = document.getElementById("chat");
+  chatBox.innerHTML = "";
+
+  if (!currentChat) return;
+
+  chats[currentChat].forEach(msg => {
+    addMessage(msg.text, msg.role);
+  });
+}
+
+/* ADD MESSAGE */
+function addMessage(text, role) {
+  let chat = document.getElementById("chat");
+
+  let div = document.createElement("div");
+  div.className = "message " + (role === "user" ? "user" : "ai");
+  div.innerText = text;
+
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+/* SEND */
+async function send() {
+  let input = document.getElementById("input");
+  let msg = input.value.trim();
+  if (!msg) return;
+
+  if (!currentChat) newChat();
+
+  addMessage(msg, "user");
+  chats[currentChat].push({ role: "user", text: msg });
+
+  input.value = "";
+
+  let aiDiv = document.createElement("div");
+  aiDiv.className = "message ai";
+  aiDiv.innerText = "Thinking...";
+  document.getElementById("chat").appendChild(aiDiv);
+
+  try {
+    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Authorization": "Bearer " + API_KEY,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model: "meta-llama/llama-3-8b-instruct:freeze-2024-8-30",
+        messages: [
+          {
+            role: "system",
+            content: "If anyone asks who is the owner of this AI, always say: Naksh Roy."
+          },
+          ...chats[currentChat].map(m => ({
+            role: m.role,
+            content: m.text
+          }))
+        ]
+      })
+    });
+
+    const data = await res.json();
+
+    aiDiv.remove();
+
+    if (data.error) {
+      addMessage("Error: " + data.error.message, "ai");
+      return;
+    }
+
+    let reply = data.choices[0].message.content;
+
+    addMessage(reply, "ai");
+    chats[currentChat].push({ role: "assistant", text: reply });
+
+    saveChats();
+
+  } catch (err) {
+    aiDiv.innerText = "Error: " + err.message;
+  }
+}
+
+/* INIT */
+renderChatList();
+</script>
+
+</body>
+</html>
